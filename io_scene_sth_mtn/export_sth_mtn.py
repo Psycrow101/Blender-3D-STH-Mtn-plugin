@@ -1,6 +1,7 @@
 import bpy
 import math
-from bpy_extras import anim_utils
+if bpy.app.version >= (4, 4, 0):
+    from bpy_extras import anim_utils
 from . types.mtn import Mtn, BoneMotion, Keyframe
 
 POSEDATA_PREFIX = 'pose.bones["%s"].'

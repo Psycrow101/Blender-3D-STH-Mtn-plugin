@@ -27,24 +27,53 @@ def add_pose_keyframe(curves, frame, values):
         c.keyframe_points[-1].interpolation = 'LINEAR'
 
 
-def add_mtn_keyframe(curve, frame, val, tan1, tan2):
+def tangent_to_handle(tangent):
+    angle = math.atan(tangent)
+    return math.cos(angle), math.sin(angle)
+
+
+def clamp_handle(handle_x, handle_y, key_val, other_val, is_left):
+    # Keep the handle's vertical position within the adjacent keys' value range
+    # so the Bezier segment cannot overshoot them.
+    lo, hi = (key_val, other_val) if key_val <= other_val else (other_val, key_val)
+    handle_pos = key_val - handle_y if is_left else key_val + handle_y
+    clamped_pos = min(max(handle_pos, lo), hi)
+    new_y = key_val - clamped_pos if is_left else clamped_pos - key_val
+    if new_y == handle_y:
+        return handle_x, handle_y, False
+
+    new_y = max(-1.0, min(1.0, new_y))
+    new_x = math.sqrt(max(0.0, 1.0 - new_y * new_y))
+    return new_x, new_y, True
+
+
+def add_mtn_keyframe(curve, frame, val, tan1, tan2, prev_val=None, next_val=None,
+                     enable_handle_clamping=True):
     curve.keyframe_points.add(1)
     kf = curve.keyframe_points[-1]
     kf.co = frame, val
     kf.interpolation = 'BEZIER'
 
-    angle = math.atan(tan1)
-    handle_l_x, handle_l_y = math.cos(angle), math.sin(angle)
-
+    handle_l_x, handle_l_y = tangent_to_handle(tan1)
     if tan2 is None:
+        handle_r_x, handle_r_y = handle_l_x, handle_l_y
+    else:
+        handle_r_x, handle_r_y = tangent_to_handle(tan2)
+
+    clamped_l = clamped_r = False
+    if enable_handle_clamping and prev_val is not None:
+        handle_l_x, handle_l_y, clamped_l = clamp_handle(
+            handle_l_x, handle_l_y, val, prev_val, True)
+    if enable_handle_clamping and next_val is not None:
+        handle_r_x, handle_r_y, clamped_r = clamp_handle(
+            handle_r_x, handle_r_y, val, next_val, False)
+
+    if tan2 is None and not clamped_l and not clamped_r:
         kf.handle_left_type = 'ALIGNED'
         kf.handle_right_type = 'ALIGNED'
-        handle_r_x, handle_r_y = handle_l_x, handle_l_y
     else:
         kf.handle_left_type = 'FREE'
         kf.handle_right_type = 'FREE'
-        angle = math.atan(tan2)
-        handle_r_x, handle_r_y = math.cos(angle), math.sin(angle)
 
     kf.handle_left = frame - handle_l_x, val - handle_l_y
     kf.handle_right = frame + handle_r_x, val + handle_r_y
@@ -117,7 +146,7 @@ def create_baked_action(context, arm_obj):
     return act
 
 
-def create_mtn_action(root_obj, mtn: Mtn):
+def create_mtn_action(root_obj, mtn: Mtn, enable_handle_clamping=False):
     act = bpy.data.actions.new('action')
 
     if bpy.app.version < (4, 4, 0):
@@ -150,14 +179,24 @@ def create_mtn_action(root_obj, mtn: Mtn):
         for c in curves:
             c.group = group
 
+        keyframes_by_curve = {}
         for kf in mtn.bone_motions[b].keyframes:
-            tan2 = kf.tan2 if kf.tan_type < 2 else None
-            add_mtn_keyframe(curves[kf.key_type], kf.time, kf.val, kf.tan1, tan2)
+            keyframes_by_curve.setdefault(kf.key_type, []).append(kf)
+
+        for key_type, keyframes in keyframes_by_curve.items():
+            keyframes.sort(key=lambda kf: kf.time)
+            for i, kf in enumerate(keyframes):
+                tan2 = kf.tan2 if kf.tan_type < 2 else None
+                prev_val = keyframes[i - 1].val if i > 0 else None
+                next_val = keyframes[i + 1].val if i + 1 < len(keyframes) else None
+                add_mtn_keyframe(
+                    curves[key_type], kf.time, kf.val, kf.tan1, tan2, prev_val, next_val,
+                    enable_handle_clamping=enable_handle_clamping)
 
     return act
 
 
-def load(context, filepath, bake_action):
+def load(context, filepath, bake_action, enable_handle_clamping=False):
     root_obj = context.view_layer.objects.active
     if not root_obj or type(root_obj.data) != bpy.types.Armature or 'bon_model_name' not in root_obj:
         context.window_manager.popup_menu(invalid_active_object, title='Error', icon='ERROR')
@@ -169,7 +208,7 @@ def load(context, filepath, bake_action):
 
     filename = path.basename(filepath)
     mtn = Mtn.load(filepath)
-    act = create_mtn_action(root_obj, mtn)
+    act = create_mtn_action(root_obj, mtn, enable_handle_clamping)
     act.name = filename
     animation_data.action = act
 

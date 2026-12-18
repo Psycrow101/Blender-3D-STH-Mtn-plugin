@@ -70,6 +70,12 @@ class ImportSTHMtn(bpy.types.Operator, ImportHelper):
         default=True,
     )
 
+    enable_handle_clamping: BoolProperty(
+        name="Enable handle clamping",
+        description="Limit Bezier handles to adjacent keyframe values to prevent overshoot",
+        default=False,
+    )
+
     # Blender 5.0 requires the proper OperatorFileListElement type for the file list
     if bpy.app.version >= (5, 0, 0):
         files: CollectionProperty(type=bpy.types.OperatorFileListElement)
@@ -83,7 +89,8 @@ class ImportSTHMtn(bpy.types.Operator, ImportHelper):
         for selection in self.files:
             file_path = Path(files_dir.parent, selection.name)
             if file_path.suffix.lower() in (".mtn", ".STHanim"):
-                import_sth_mtn.load(context, file_path, self.bake_action)
+                import_sth_mtn.load(context, file_path, self.bake_action,
+                                     self.enable_handle_clamping)
 
         return {'FINISHED'}
 
